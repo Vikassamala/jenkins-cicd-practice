@@ -3,7 +3,7 @@ pipeline{
   stages{
    stage('checkout'){
      steps{
-       echo 'source code checkout
+       echo 'source code checkout'
      }
    }
    stage('Build'){
