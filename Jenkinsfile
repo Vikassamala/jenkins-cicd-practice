@@ -11,10 +11,10 @@ pipeline{
         echo 'App building'
      }
    }
-   stage('Test')
+   stage('Test'){
       steps{
         echo 'Running tests'
       }
-   }  
+    }  
   }
 }
