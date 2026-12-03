@@ -1,0 +1,22 @@
+pipeline {
+    agent {
+        label 'python'
+    }
+
+    stages {
+        stage('Agent Verification') {
+            steps {
+                echo 'Running on Python Jenkins Agent'
+                sh 'whoami'
+                sh 'python3 --version'
+                sh 'git --version'
+            }
+        }
+
+        stage('Python Test') {
+            steps {
+                sh 'python3 -c "print(\'Python agent is working successfully!\')"'
+            }
+        }
+    }
+}
