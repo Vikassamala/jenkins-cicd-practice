@@ -1,0 +1,64 @@
+
+pipeline {
+    agent {
+        label 'python'
+    }
+
+    environment {
+        IMAGE_NAME = 'task-management'
+        IMAGE_TAG = '1.0'
+    }
+
+    stages {
+
+        stage('Checkout') {
+            steps {
+                echo 'Source code is checked out by Jenkins SCM'
+            }
+        }
+
+        stage('Verify Agent') {
+            steps {
+                echo 'Checking Jenkins agent'
+                sh 'whoami'
+                sh 'python3 --version'
+                sh 'git --version'
+                sh 'docker --version'
+            }
+        }
+
+        stage('Build Docker Image') {
+            steps {
+                echo 'Building Flask application Docker image'
+
+                dir('project-small') {
+                    sh '''
+                        docker build \
+                            -t ${IMAGE_NAME}:${IMAGE_TAG} .
+                    '''
+                }
+            }
+        }
+
+        stage('Verify Docker Image') {
+            steps {
+                sh 'docker images ${IMAGE_NAME}:${IMAGE_TAG}'
+            }
+        }
+    }
+
+    post {
+        success {
+            echo 'Docker image built successfully!'
+        }
+
+        failure {
+            echo 'Pipeline failed. Check the failed stage.'
+        }
+
+        always {
+            echo 'Pipeline execution completed.'
+        }
+    }
+}
+
