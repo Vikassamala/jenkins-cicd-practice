@@ -1,0 +1,79 @@
+
+pipeline {
+    agent {
+        label 'realtime-agent'
+    }
+
+    options {
+        skipDefaultCheckout(true)
+    }
+
+    environment {
+        IMAGE_NAME = 'realtime-app'
+        IMAGE_TAG = '1.0'
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+
+        stage('Install Dependencies') {
+            steps {
+                dir('realtime-app') {
+                    sh '''
+                        python3 -m venv .venv
+                        .venv/bin/pip install -r requirements.txt
+                    '''
+                }
+            }
+        }
+
+        stage('Run Tests') {
+            steps {
+                dir('realtime-app') {
+                    sh '.venv/bin/python -m pytest test_app.py -v'
+                }
+            }
+        }
+
+        stage('Build Docker Image') {
+            steps {
+                dir('realtime-app') {
+                    sh 'docker build -t ${IMAGE_NAME}:${IMAGE_TAG} .'
+                }
+            }
+        }
+
+        stage('Deploy Application') {
+            steps {
+                sh '''
+                    docker rm -f realtime-app || true
+
+                    docker run -d \
+                        --name realtime-app \
+                        --network jenkins-net \
+                        --restart unless-stopped \
+                        -p 5000:5000 \
+                        ${IMAGE_NAME}:${IMAGE_TAG}
+                '''
+            }
+        }
+
+        stage('Verify Deployment') {
+            steps {
+                sh '''
+                    RESPONSE=$(curl -fsS --retry 10 --retry-connrefused \
+                        --retry-delay 2 http://realtime-app:5000/)
+
+                    echo "Application response: $RESPONSE"
+
+                    test "$RESPONSE" = "Hello from production!"
+                '''
+            }
+        }
+    }
+}
+
