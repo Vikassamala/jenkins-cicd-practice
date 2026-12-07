@@ -6,15 +6,37 @@ pipeline {
 
     options {
         skipDefaultCheckout(true)
+        timestamps()
+        timeout(time: 30, unit: 'MINUTES')
+    }
+
+    parameters {
+        choice(
+            name: 'ACTION',
+            choices: ['DEPLOY', 'ROLLBACK'],
+            description: 'Choose deployment or rollback'
+        )
+
+        string(
+            name: 'IMAGE_TAG',
+            defaultValue: '2.0',
+            description: 'New Docker image version to deploy'
+        )
+
+        string(
+            name: 'ROLLBACK_TAG',
+            defaultValue: '1.0',
+            description: 'Previously working Docker image version'
+        )
     }
 
     environment {
-        IMAGE_NAME = 'realtime-app'
-        IMAGE_TAG = '1.0'
+        IMAGE_NAME = 'vikky25/realtime-app'
         DOCKERHUB_USER = 'vikky25'
     }
 
     stages {
+
         stage('Checkout') {
             steps {
                 checkout scm
@@ -22,37 +44,53 @@ pipeline {
         }
 
         stage('Install Dependencies') {
+            when {
+                expression { params.ACTION == 'DEPLOY' }
+            }
             steps {
                 dir('realtime-app') {
                     sh '''
                         python3 -m venv .venv
                         .venv/bin/pip install -r requirements.txt
+                        mkdir -p reports
                     '''
                 }
             }
         }
 
         stage('Run Tests') {
+            when {
+                expression { params.ACTION == 'DEPLOY' }
+            }
             steps {
                 dir('realtime-app') {
-                    sh '.venv/bin/python -m pytest test_app.py -v'
+                    sh '''
+                        .venv/bin/python -m pytest \
+                            test_app.py -v \
+                            --junitxml=reports/test-results.xml
+                    '''
                 }
             }
         }
 
         stage('Build Docker Image') {
+            when {
+                expression { params.ACTION == 'DEPLOY' }
+            }
             steps {
                 dir('realtime-app') {
                     sh '''
                         docker build \
-                            -t ${IMAGE_NAME}:${IMAGE_TAG} \
-                            -t ${DOCKERHUB_USER}/${IMAGE_NAME}:${IMAGE_TAG} .
+                            -t ${IMAGE_NAME}:${IMAGE_TAG} .
                     '''
                 }
             }
         }
 
         stage('Push to Docker Hub') {
+            when {
+                expression { params.ACTION == 'DEPLOY' }
+            }
             steps {
                 withCredentials([
                     usernamePassword(
@@ -63,10 +101,11 @@ pipeline {
                 ]) {
                     sh '''
                         set +x
+
                         echo "$DH_TOKEN" | docker login \
                             -u "$DH_USER" --password-stdin
 
-                        docker push ${DOCKERHUB_USER}/${IMAGE_NAME}:${IMAGE_TAG}
+                        docker push ${IMAGE_NAME}:${IMAGE_TAG}
 
                         docker logout
                     '''
@@ -75,8 +114,13 @@ pipeline {
         }
 
         stage('Deploy Application') {
+            when {
+                expression { params.ACTION == 'DEPLOY' }
+            }
             steps {
                 sh '''
+                    docker pull ${IMAGE_NAME}:${IMAGE_TAG}
+
                     docker rm -f realtime-app || true
 
                     docker run -d \
@@ -89,17 +133,62 @@ pipeline {
             }
         }
 
+        stage('Rollback Application') {
+            when {
+                expression { params.ACTION == 'ROLLBACK' }
+            }
+            steps {
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: 'dockerhub-creds',
+                        usernameVariable: 'DH_USER',
+                        passwordVariable: 'DH_TOKEN'
+                    )
+                ]) {
+                    sh '''
+                        set +x
+
+                        echo "$DH_TOKEN" | docker login \
+                            -u "$DH_USER" --password-stdin
+
+                        docker pull ${IMAGE_NAME}:${ROLLBACK_TAG}
+
+                        docker logout
+
+                        docker rm -f realtime-app || true
+
+                        docker run -d \
+                            --name realtime-app \
+                            --network jenkins-net \
+                            --restart unless-stopped \
+                            -p 5000:5000 \
+                            ${IMAGE_NAME}:${ROLLBACK_TAG}
+                    '''
+                }
+            }
+        }
+
         stage('Verify Deployment') {
             steps {
                 sh '''
                     for i in $(seq 1 15); do
                         if curl -fsS http://realtime-app:5000/ \
                             >/tmp/app-response 2>/dev/null; then
+
                             cat /tmp/app-response
-                            test "$(cat /tmp/app-response)" = \
-                                "Hello from production!"
+
+                            if [ "${ACTION}" = "ROLLBACK" ] && \
+                               [ "${ROLLBACK_TAG}" = "1.0" ]; then
+                                grep -Fx "Hello from production!" \
+                                    /tmp/app-response
+                            else
+                                grep -Fx "Hello from production - Version 2.0!" \
+                                    /tmp/app-response
+                            fi
+
                             exit 0
                         fi
+
                         sleep 2
                     done
 
@@ -111,14 +200,26 @@ pipeline {
     }
 
     post {
-        success {
-            echo 'Pipeline completed and image pushed to Docker Hub!'
-        }
-        failure {
-            echo 'Pipeline failed. Check the stage logs.'
-        }
         always {
+            junit(
+                testResults: 'realtime-app/reports/test-results.xml',
+                allowEmptyResults: true
+            )
+
+            archiveArtifacts(
+                artifacts: 'realtime-app/reports/*.xml',
+                allowEmptyArchive: true
+            )
+
             echo 'Pipeline execution finished.'
+        }
+
+        success {
+            echo 'Pipeline completed successfully!'
+        }
+
+        failure {
+            echo 'Pipeline failed. Check the failed stage and console logs.'
         }
     }
 }
