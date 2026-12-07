@@ -219,7 +219,7 @@ pipeline {
         }
 
         failure {
-            echo 'Pipeline failed. Check the failed stage and console logs.'
+            echo 'Pipeline failed. Check the failed stage and console logs in the path.'
         }
     }
 }
